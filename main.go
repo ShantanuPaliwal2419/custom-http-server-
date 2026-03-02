@@ -7,6 +7,25 @@ import (
 	"strings"
 )
 
+type Handler func(net.Conn)
+type Middleware func(Handler) Handler
+
+func logingMiddleware(next Handler) Handler {
+	return func(conn net.Conn) {
+		fmt.Println("Request started")
+
+		next(conn)
+
+		fmt.Println("Request ended")
+	}
+}
+func chain(h Handler, middlewares ...Middleware) Handler {
+	wrraped := h
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		wrraped = middlewares[i](wrraped)
+	}
+	return wrraped
+}
 func handlerConnection(conn net.Conn) {
 	defer conn.Close()
 	buf := make([]byte, 1024)
@@ -24,6 +43,17 @@ func handlerConnection(conn net.Conn) {
 	requestLine := lines[0]
 	parts := strings.Split(requestLine, " ")
 	path := parts[1]
+	headers := make(map[string]string)
+	for i := 1; i < len(lines); i++ {
+		if lines[i] == "" {
+			break
+		}
+		headerParts := strings.SplitN(lines[i], ":", 2)
+		if len(headerParts) == 2 {
+			headers[strings.TrimSpace(headerParts[0])] = strings.TrimSpace(headerParts[1])
+		}
+	}
+	fmt.Printf("Headers: %v\n", headers)
 	var body string
 	var statusLine string
 	if path == "/" {
@@ -36,18 +66,22 @@ func handlerConnection(conn net.Conn) {
 		body = "Not Found"
 		statusLine = "HTTP/1.1 404 Not Found"
 	}
+
 	const responseTemplate = "%s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s"
 	response := fmt.Sprintf(responseTemplate, statusLine, len(body), body)
 	w, err := conn.Write([]byte(response))
 	if err != nil {
 		log.Println(err)
 	}
+
 	fmt.Printf("Method: %s, Path: %s\n", parts[0], parts[1])
 	fmt.Printf("Sent response of %d bytes\n", w)
 }
 func main() {
 	fmt.Println("Hello, World!")
 	ln, err := net.Listen("tcp", ":8080")
+	wrapped := chain(handlerConnection, logingMiddleware)
+
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -58,7 +92,7 @@ func main() {
 			log.Fatal(err)
 		}
 
-		go handlerConnection(conn)
+		go wrapped(conn)
 	}
 
 }
